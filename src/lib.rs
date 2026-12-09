@@ -1195,6 +1195,32 @@ export!(VueParser);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn compliance_process(source: &str) -> String {
+        VueParser::process(source.to_string(), "vue".to_string(), String::new())
+    }
+
+    fn compliance_detect(filename: &str, content: &str) -> String {
+        VueParser::detect_language(filename.to_string(), content.to_string())
+    }
+
+    intentumdiff_plugin_sdk::plugin_compliance_tests! {
+        process: compliance_process,
+        detect_fn: compliance_detect,
+        detect_cases: [
+            ("App.vue", "", "vue"),
+            ("APP.VUE", "", "vue"),
+            ("notes.unrecognised-extension", "", ""),
+        ],
+        grammar_id: "vue",
+        language_ids: ["vue"],
+        samples: [
+            &VueParser::example("vue".to_string()).old,
+            &VueParser::example("vue".to_string()).new,
+        ],
+        exported_grammar_id: VueParser::grammar_id,
+        exported_language_ids: VueParser::language_ids,
+    }
     use crate::exports::intentdiff::plugin::parser::Guest;
 
     #[test]
