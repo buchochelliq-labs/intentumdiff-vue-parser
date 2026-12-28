@@ -679,14 +679,18 @@ fn value_child(
 fn classify_statement(idx: &LineIndex, id: &str, line: &str, abs: usize) -> SemanticNode {
     let end = abs + line.len();
     let child_id = format!("{id}.0");
-    if line.starts_with("import ") {
+    if after_word(line, "import").is_some() {
         return leaf_at(idx, id, "import_statement", canonical_js(line), abs, end);
     }
-    if line.starts_with("export default") {
+    // The length of `export default`, whatever the white space between the two words.
+    let default_end = after_word(line, "export")
+        .and_then(|rest| rest.strip_prefix("default"))
+        .map(|rest| line.len() - rest.len());
+    if let Some(default_end) = default_end {
         let mut node = leaf_at(idx, id, "export_default", "export default", abs, end);
-        let rest = line.strip_prefix("export default").unwrap_or_default().trim();
+        let rest = line[default_end..].trim();
         if !rest.is_empty() && rest != "{" {
-            node.children = value_child(idx, &child_id, "export_value", line, abs, "export default".len())
+            node.children = value_child(idx, &child_id, "export_value", line, abs, default_end)
                 .into_iter()
                 .collect();
         }
@@ -1014,9 +1018,17 @@ fn normalize_statement(line: &str) -> String {
 }
 
 
+/// What follows *word* and the white space after it, when *line* starts with that word. The
+/// amount of white space between two words of a statement does not matter.
+fn after_word<'a>(line: &'a str, word: &str) -> Option<&'a str> {
+    let rest = line.strip_prefix(word)?;
+    let next = rest.trim_start();
+    (next.len() < rest.len()).then_some(next)
+}
+
 fn declaration_name(line: &str) -> Option<&str> {
-    for keyword in ["const ", "let ", "var "] {
-        if let Some(rest) = line.strip_prefix(keyword) {
+    for keyword in ["const", "let", "var"] {
+        if let Some(rest) = after_word(line, keyword) {
             let name = rest
                 .split(|c: char| c.is_whitespace() || c == '=' || c == ':' || c == ';')
                 .next()
@@ -1030,7 +1042,7 @@ fn declaration_name(line: &str) -> Option<&str> {
 }
 
 fn function_name(line: &str) -> Option<&str> {
-    if let Some(rest) = line.strip_prefix("function ") {
+    if let Some(rest) = after_word(line, "function") {
         let name = rest
             .split(|c: char| c.is_whitespace() || c == '(')
             .next()
@@ -1106,9 +1118,9 @@ fn assignment_label(line: &str) -> Option<String> {
     let label = line[..index].trim();
     if label.is_empty()
         || label.starts_with("return")
-        || label.starts_with("const ")
-        || label.starts_with("let ")
-        || label.starts_with("var ")
+        || after_word(label, "const").is_some()
+        || after_word(label, "let").is_some()
+        || after_word(label, "var").is_some()
     {
         return None;
     }
@@ -1675,5 +1687,24 @@ const x = 1;
             "<script>\nconst x = 1; // c /* d\nconst y = 2;\n</script>\n",
             "<script>\nconst x = 1;\nconst y = 2;\n</script>\n",
         );
+    }
+
+    // More than one space after a keyword made a declaration another statement.
+    #[test]
+    fn the_amount_of_space_between_words_of_a_statement_does_not_matter() {
+        let page = |line: &str| format!("<script>\n{line}\n</script>\n");
+        for (old, new) in [
+            ("export default {", "export  default {"),
+            ("export default defineComponent({", "export \t default  defineComponent({"),
+            ("const a = 1", "const  a = 1"),
+            ("function f(a) {", "function  f(a) {"),
+            ("import A from './a'", "import  A  from './a'"),
+        ] {
+            assert_preserved(&page(old), &page(new));
+        }
+        assert_span(&page("export  default foo"), "export_value", "foo", "foo");
+        for (old, new) in [("const a = 'x y'", "const a = 'x  y'"), ("const a = `x y`", "const a = `x  y`"), ("const a = 1", "consta = 1")] {
+            assert_changed(&page(old), &page(new));
+        }
     }
 }
